@@ -43,43 +43,93 @@
           </div>
         </div>
         <div class="hdr-meta">
+          <button #walkthroughButton type="button" class="btn outline sm" (click)="walkthrough.set('offer')">Camera setup guide</button>
           <span class="live-count"><i class="dot recording"></i>{{ store.recordingCount() }} recording</span>
         </div>
       </header>
+      @let step = walkthrough.state();
+      @if (step === 'offer' || step === 'camera' || step === 'monitor') {
+        <section class="card walkthrough" aria-labelledby="walkthrough-title">
+          <div>
+            <h2 #walkthroughHeading id="walkthrough-title" tabindex="-1">
+              @if (step === 'offer') { Set up your camera }
+              @else if (step === 'camera') { Add an IP camera }
+              @else if (page() === 'monitor') { Check your live video }
+              @else { Camera saved }
+            </h2>
+            <p>
+              @if (step === 'offer') {
+                Connect an RTSP camera, test its connection, and check that its live video plays.
+              } @else if (step === 'camera') {
+                In the Add IP camera form, enter a camera name and the RTSP stream URL from your camera.
+              } @else if (page() === 'monitor') {
+                Find your camera's tile under Live view and check that video is playing.
+                Use the camera page controls if the tile is on another page.
+              } @else {
+                Open Monitor Center to check your camera's live video.
+              }
+            </p>
+          </div>
+          <div class="walkthrough-actions">
+            @if (step === 'offer' || step === 'camera') {
+              <button type="button" class="btn" (click)="openWalkthroughCamera()">
+                {{ step === 'offer' ? 'Start walkthrough' : 'Open camera form' }}
+              </button>
+            } @else if (page() === 'monitor') {
+              <button type="button" class="btn" (click)="endWalkthrough('complete')">Finish walkthrough</button>
+            } @else {
+              <a class="btn" routerLink="/monitor">Open Monitor Center</a>
+            }
+            <button type="button" class="btn outline" (click)="endWalkthrough('dismissed')">
+              {{ step === 'offer' ? 'Skip for now' : 'Dismiss guide' }}
+            </button>
+          </div>
+        </section>
+      }
       <router-outlet />
     </main>
   </div>
 
   @if (addDialog.open()) {
-    <div class="modal-scrim" (click)="addDialog.open.set(false)">
-      <div class="modal card camera-dialog" (click)="$event.stopPropagation()">
-        <div class="camera-dialog-close">
-          <button type="button" class="icon-btn" (click)="addDialog.open.set(false)" aria-label="Close dialog">
-            <app-icon name="x" />
-          </button>
-        </div>
-        <div class="camera-dialog-title">
-          <h2>Add IP camera</h2>
-          <p class="muted">Connect an RTSP stream to Nidus Vision.</p>
-        </div>
-        <app-camera-form>
+    <dialog #addModal class="modal card camera-dialog" aria-labelledby="add-camera-title"
+      aria-describedby="add-camera-description"
+      (click)="$event.target === addModal && closeAddCamera()"
+      (cancel)="$event.preventDefault(); closeAddCamera()">
+      <div class="camera-dialog-close">
+        <button type="button" class="icon-btn" [disabled]="saving()" (click)="closeAddCamera()" aria-label="Close dialog">
+          <app-icon name="x" />
+        </button>
+      </div>
+      <div class="camera-dialog-title">
+        <h2 id="add-camera-title" tabindex="-1" autofocus>Add IP camera</h2>
+        <p id="add-camera-description" class="muted">
+          @if (walkthrough.state() === 'camera') {
+            Enter a name and your camera's address in RTSP stream URL. Add credentials if required, then choose
+            Test connection. When the test succeeds, choose Save.
+          } @else {
+            Connect an RTSP stream to Nidus Vision.
+          }
+        </p>
+      </div>
+      <app-camera-form>
+        <div role="status">
           @if (probeResult(); as result) {
             <p class="hint" [class.ok]="result.ok" [class.error]="!result.ok">{{ result.message }}</p>
           } @else {
             <p class="cred-note">Most cameras require a username and password. They are stored encrypted, never shown again.</p>
           }
-        </app-camera-form>
-        <div class="camera-dialog-footer end">
-          <div class="actions">
-            <button type="button" class="btn outline" [disabled]="probing()" (click)="testConnection()">
-              <app-icon name="plug" />{{ probing() ? 'Testing…' : 'Test connection' }}
-            </button>
-            <button type="button" class="btn" (click)="addCamera()">
-              <app-icon name="save" />Save
-            </button>
-          </div>
+        </div>
+      </app-camera-form>
+      <div class="camera-dialog-footer end">
+        <div class="actions">
+          <button type="button" class="btn outline" [disabled]="probing() || saving()" (click)="testConnection()">
+            <app-icon name="plug" />{{ probing() ? 'Testing…' : 'Test connection' }}
+          </button>
+          <button type="button" class="btn" [disabled]="saving()" (click)="addCamera()">
+            <app-icon name="save" />{{ saving() ? 'Saving…' : 'Save' }}
+          </button>
         </div>
       </div>
-    </div>
+    </dialog>
   }
 }
