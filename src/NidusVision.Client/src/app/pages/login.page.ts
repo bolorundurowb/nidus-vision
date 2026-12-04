@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/cor
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 import { AuthApi } from '../api/auth.api';
+import { CameraWalkthrough } from '../camera-walkthrough';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -29,6 +30,7 @@ import { AuthApi } from '../api/auth.api';
 export class LoginPage {
   private readonly auth = inject(AuthApi);
   private readonly router = inject(Router);
+  private readonly walkthrough = inject(CameraWalkthrough);
   protected password = '';
   protected readonly configured = signal(true);
   protected readonly error = signal('');
@@ -44,6 +46,7 @@ export class LoginPage {
         await this.auth.login(this.password);
       } else {
         await this.auth.setup(this.password);
+        this.walkthrough.offerAfterSetup();
       }
       await this.router.navigateByUrl('/monitor');
     } catch {
