@@ -1,6 +1,7 @@
 # Nidus Vision
 
 [![CI](https://github.com/bolorundurowb/nidus-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/bolorundurowb/nidus-vision/actions/workflows/ci.yml)
+[![Docker Hub](https://img.shields.io/badge/Docker%20Hub-nidus--vision-2496ED?logo=docker&logoColor=white)](https://hub.docker.com/r/bolorundurowb/nidus-vision)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Nidus Vision is a self-hosted video recorder for RTSP cameras. Watch live feeds, record continuously to your own disk, and use person detection to find recordings worth reviewing. In **Recordings**, you can play footage, download an MP4 segment, or save a screenshot.
