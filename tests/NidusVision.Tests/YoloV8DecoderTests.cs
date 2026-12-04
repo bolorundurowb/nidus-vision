@@ -3,6 +3,7 @@ using NidusVision.Inference;
 
 namespace NidusVision.Tests;
 
+[Collection("Person model environment")]
 public sealed class YoloV8DecoderTests
 {
     [Fact]

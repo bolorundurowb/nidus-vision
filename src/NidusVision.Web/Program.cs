@@ -40,10 +40,10 @@ builder.Services.AddSingleton<FfmpegSegmentProcess>();
 builder.Services.AddSingleton<CameraStatusTracker>();
 builder.Services.AddSignalR();
 builder.Services.AddSingleton<DetectionFrameBroker>();
-builder.Services.AddSingleton(sp => new HumanDetector(
+builder.Services.AddSingleton(sp => new PersonDetectorSelection(
     sp.GetRequiredService<ILogger<HumanDetector>>(),
     sp.GetRequiredService<IWebHostEnvironment>().ContentRootPath));
-builder.Services.AddSingleton<IHumanDetector>(sp => sp.GetRequiredService<HumanDetector>());
+builder.Services.AddSingleton<IHumanDetector>(sp => sp.GetRequiredService<PersonDetectorSelection>());
 builder.Services.AddHostedService<DetectionHostedService>();
 builder.Services.AddHostedService<CameraIngestHostedService>();
 builder.Services.AddHostedService<ThumbnailWorker>();

@@ -1,16 +1,55 @@
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NidusVision.Core.Contracts;
+using NidusVision.Core.Inference;
 using NidusVision.Core.Models;
 using NidusVision.Core.Options;
 using NidusVision.Data;
+using NidusVision.Inference;
+using NidusVision.Web.Inference;
 using NidusVision.Web.Settings;
 
 namespace NidusVision.Tests;
 
 public sealed class SettingsServiceTests : SqliteTestBase
 {
+    [Fact]
+    public async Task PersonModelDefaultsToYolo26AndPersistsTheSelection()
+    {
+        await using var db = CreateContext();
+        db.AppSettings.Add(new AppSettings());
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        (await service.GetAsync(CancellationToken.None)).PersonDetectionModel.Must().Be(PersonDetectionModel.Yolo26n);
+
+        var request = Write(1f, 0.6f) with { PersonDetectionModel = PersonDetectionModel.PicoDet };
+        (await service.UpdateAsync(request, CancellationToken.None)).PersonDetectionModel.Must().Be(PersonDetectionModel.PicoDet);
+
+        // Older callers can update settings without submitting a model selection.
+        await using var reopened = CreateContext();
+        var reopenedService = CreateService(reopened);
+        var response = await reopenedService.UpdateAsync(Write(2f, 0.5f), CancellationToken.None);
+        response.PersonDetectionModel.Must().Be(PersonDetectionModel.PicoDet);
+        (await reopened.AppSettings.AsNoTracking().SingleAsync()).PersonDetectionModel.Must().Be(PersonDetectionModel.PicoDet);
+    }
+
+    [Fact]
+    public async Task UnsupportedPersonModelDoesNotOverwriteTheSelection()
+    {
+        await using var db = CreateContext();
+        db.AppSettings.Add(new AppSettings { PersonDetectionModel = PersonDetectionModel.PicoDet });
+        await db.SaveChangesAsync();
+        var service = CreateService(db);
+
+        var request = Write(1f, 0.6f) with { PersonDetectionModel = "unknown" };
+        var error = await Record.ExceptionAsync(() => service.UpdateAsync(request, CancellationToken.None));
+        (error is ArgumentOutOfRangeException).Must().BeTrue();
+        (await service.GetAsync(CancellationToken.None)).PersonDetectionModel.Must().Be(PersonDetectionModel.PicoDet);
+    }
+
     [Theory]
     [InlineData(1_000f, 7f, 5f, 1f)]
     [InlineData(0f, -2f, 0.2f, 0f)]
@@ -212,7 +251,9 @@ public sealed class SettingsServiceTests : SqliteTestBase
     private static SettingsService CreateService(AppDbContext db)
     {
         var storage = Options.Create(new StorageOptions());
-        return new SettingsService(db, storage, new ProcessCpuSampler(), new StorageMetricsCache(storage, TimeProvider.System));
+        return new SettingsService(
+            db, storage, new ProcessCpuSampler(), new StorageMetricsCache(storage, TimeProvider.System),
+            new PersonDetectorSelection(NullLogger<HumanDetector>.Instance, AppContext.BaseDirectory));
     }
 
     private static SettingsWriteRequest Write(float sampleFps, float confidence) =>

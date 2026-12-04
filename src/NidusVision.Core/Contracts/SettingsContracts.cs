@@ -9,7 +9,11 @@ public sealed record SettingsResponse(
     float ConfidenceThreshold,
     int SegmentDurationSeconds,
     string RecordingsDirectory,
-    string Version);
+    string Version,
+    string PersonDetectionModel,
+    bool CustomPersonModel,
+    bool PersonModelLoading,
+    string? PersonModelError);
 
 public sealed record SettingsWriteRequest(
     int GeneralRetentionDays,
@@ -18,7 +22,8 @@ public sealed record SettingsWriteRequest(
     bool InferenceEnabled,
     float SampleFps,
     float ConfidenceThreshold,
-    int SegmentDurationSeconds);
+    int SegmentDurationSeconds,
+    string? PersonDetectionModel = null);
 
 public sealed record StorageMetrics(long UsedBytes, long TotalBytes, long RecordingBytes, long DatabaseBytes);
 

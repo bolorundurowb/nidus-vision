@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { SettingsApi, SettingsDto } from '../api/settings.api';
+import { PersonDetectionModel, SettingsApi, SettingsDto, SettingsReadDto } from '../api/settings.api';
 import { STAT_PLACEHOLDER } from '../models';
 import { AppIcon } from '../ui/app-icon';
 
@@ -22,7 +22,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
         <section class="stack">
           <div class="card pad">
             <div class="head">
-              <h3>Retention policy</h3>
+              <h3>Settings</h3>
               @switch (saveState()) {
                 @case ('saving') { <span class="save-state muted" role="status">Saving…</span> }
                 @case ('saved') { <span class="save-state ok" role="status">Saved</span> }
@@ -107,14 +107,33 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
             <p class="muted help">Resolved from server configuration. Select the path to copy it.</p>
           </div>
           <div class="card pad">
+            <h3>Person detection</h3>
+            <label>
+              <span>Detection model</span>
+              <select [value]="personModel()" [disabled]="!loaded() || customPersonModel()"
+                (change)="setPersonModel($any($event.target).value)">
+                <option value="yolo26n">YOLO26n (default)</option>
+                <option value="picodet">PP-PicoDet</option>
+              </select>
+            </label>
+            @if (customPersonModel()) {
+              <p class="muted help">NIDUS_PERSON_MODEL overrides the saved selection.</p>
+            }
+            @if (personModelLoading()) {
+              <p class="muted help" role="status">Loading the person detection model…</p>
+            }
+            @if (personModelError(); as error) {
+              <p class="help error" role="alert">{{ error }}</p>
+            }
+          </div>
+          <div class="card pad">
             <div class="head">
               <div>
                 <h3>System & hardware</h3>
                 <p class="muted">Nidus Vision {{ version() }} · Self-hosted instance</p>
                 <p class="muted licence">
                   <a href="https://github.com/bolorundurowb/nidus-vision" target="_blank" rel="noopener">Source code</a> (MIT).
-                  Person detection uses the Ultralytics YOLOv8n model, licensed under
-                  <a href="https://github.com/bolorundurowb/nidus-vision/blob/main/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">AGPL-3.0</a>.
+                  <a href="https://github.com/bolorundurowb/nidus-vision/blob/master/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener">Person detection model licenses</a>.
                 </p>
               </div>
               <app-icon name="activity" />
@@ -164,7 +183,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
     label { display: block; margin-top: 1.25rem; font-size: 0.875rem; }
     label span { display: flex; justify-content: space-between; margin-bottom: 0.4rem; }
     input[type=range] { width: 100%; accent-color: var(--primary); }
-    input[type=number], input[type=text] { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 0.4rem; padding: 0.55rem; background: var(--card); color: inherit; }
+    input[type=number], input[type=text], select { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 0.4rem; padding: 0.55rem; background: var(--card); color: inherit; }
     input[type=text][readonly] { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; cursor: text; }
     .help { margin: 0.5rem 0 0; font-size: 0.75rem; }
     .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
@@ -175,7 +194,7 @@ type SaveState = 'idle' | 'saving' | 'saved' | 'error';
     .error { color: var(--red); }
     .banner { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 1rem; padding: 0.6rem 0.75rem; border: 1px solid currentColor; border-radius: 0.5rem; font-size: 0.8rem; }
     .banner span { color: var(--foreground); }
-    input:disabled { opacity: 0.55; cursor: not-allowed; }
+    input:disabled, select:disabled { opacity: 0.55; cursor: not-allowed; }
     .licence a { color: inherit; text-decoration: underline; }
     .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.75rem; margin-top: 1.25rem; }
     .stats > div { border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.75rem 0.9rem; }
@@ -193,6 +212,7 @@ export class SettingsPage {
   private static readonly SaveDelayMs = 400;
 
   private readonly api = inject(SettingsApi);
+  private readonly destroyRef = inject(DestroyRef);
   protected readonly general = signal(30);
   protected readonly detection = signal(90);
   protected readonly generalMax = computed(() => Math.max(90, this.general()));
@@ -211,6 +231,10 @@ export class SettingsPage {
   private readonly inferenceEnabled = signal(true);
   private readonly sampleFps = signal(1);
   private readonly confidenceThreshold = signal(0.6);
+  protected readonly personModel = signal<PersonDetectionModel>('yolo26n');
+  protected readonly customPersonModel = signal(false);
+  protected readonly personModelLoading = signal(false);
+  protected readonly personModelError = signal<string | null>(null);
   protected readonly version = signal('unknown');
   protected readonly usedLabel = signal('Storage metrics unavailable');
   protected readonly usedPct = signal(0);
@@ -228,9 +252,14 @@ export class SettingsPage {
   private saving = false;
   private saveAgain = false;
   private savedTimer: ReturnType<typeof setTimeout> | null = null;
+  private modelTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => {
+    this.destroyRef.onDestroy(() => {
+      if (this.modelTimer !== null) {
+        clearTimeout(this.modelTimer);
+      }
+
       if (this.saveTimer !== null) {
         clearTimeout(this.saveTimer);
         // Leaving the page must not drop a change the user already made.
@@ -267,6 +296,8 @@ export class SettingsPage {
       this.inferenceEnabled.set(settings.inferenceEnabled);
       this.sampleFps.set(settings.sampleFps);
       this.confidenceThreshold.set(settings.confidenceThreshold);
+      this.personModel.set(settings.personDetectionModel);
+      this.updatePersonModelStatus(settings);
       this.loaded.set(true);
     } catch (error) {
       this.loaded.set(false);
@@ -344,13 +375,14 @@ export class SettingsPage {
     try {
       do {
         this.saveAgain = false;
-        await this.api.save(this.snapshot());
+        const settings = await this.api.save(this.snapshot());
+        this.updatePersonModelStatus(settings);
       } while (this.saveAgain);
       this.saveState.set('saved');
       this.clearSavedLater();
     } catch (error) {
       this.saveState.set('error');
-      this.saveError.set(`Could not save the retention settings: ${SettingsPage.describe(error)}.`);
+      this.saveError.set(`Could not save settings: ${SettingsPage.describe(error)}.`);
     } finally {
       this.saving = false;
     }
@@ -366,7 +398,44 @@ export class SettingsPage {
       sampleFps: this.sampleFps(),
       confidenceThreshold: this.confidenceThreshold(),
       segmentDurationSeconds: this.segmentDurationMinutes() * 60,
+      personDetectionModel: this.personModel(),
     };
+  }
+
+  protected setPersonModel(value: string): void {
+    if (value !== 'yolo26n' && value !== 'picodet') {
+      return;
+    }
+    this.personModel.set(value);
+    this.personModelLoading.set(false);
+    this.personModelError.set(null);
+    this.queueSave(0);
+  }
+
+  private updatePersonModelStatus(settings: SettingsReadDto): void {
+    if (this.destroyRef.destroyed || settings.personDetectionModel !== this.personModel()) {
+      return;
+    }
+    if (this.modelTimer !== null) {
+      clearTimeout(this.modelTimer);
+      this.modelTimer = null;
+    }
+    this.customPersonModel.set(settings.customPersonModel);
+    this.personModelLoading.set(settings.personModelLoading);
+    this.personModelError.set(settings.personModelError);
+    if (settings.personModelLoading) {
+      this.modelTimer = setTimeout(async () => {
+        this.modelTimer = null;
+        try {
+          this.updatePersonModelStatus(await this.api.get());
+        } catch {
+          if (!this.destroyRef.destroyed && settings.personDetectionModel === this.personModel()) {
+            this.personModelLoading.set(false);
+            this.personModelError.set('Could not check the detection model status. Reload Settings to try again.');
+          }
+        }
+      }, 1500);
+    }
   }
 
   private clearSavedLater(): void {

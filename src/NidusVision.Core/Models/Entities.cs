@@ -80,6 +80,7 @@ public sealed class AppSettings
     public float SampleFps { get; set; } = 1f;
     public float ConfidenceThreshold { get; set; } = 0.6f;
     public int SegmentDurationSeconds { get; set; } = 15 * 60;
+    public string? PersonDetectionModel { get; set; }
 }
 
 public sealed class LocalUser

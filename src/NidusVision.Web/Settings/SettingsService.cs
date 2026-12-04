@@ -3,13 +3,17 @@ using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NidusVision.Core.Contracts;
+using NidusVision.Core.Inference;
 using NidusVision.Core.Models;
 using NidusVision.Core.Options;
 using NidusVision.Data;
+using NidusVision.Web.Inference;
 
 namespace NidusVision.Web.Settings;
 
-public sealed class SettingsService(AppDbContext db, IOptions<StorageOptions> storage, ProcessCpuSampler cpu, StorageMetricsCache metricsCache)
+public sealed class SettingsService(
+    AppDbContext db, IOptions<StorageOptions> storage, ProcessCpuSampler cpu,
+    StorageMetricsCache metricsCache, PersonDetectorSelection detector)
 {
     private static readonly string AppVersion = typeof(SettingsService).Assembly
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -49,6 +53,11 @@ public sealed class SettingsService(AppDbContext db, IOptions<StorageOptions> st
                 $"Segment duration must be between {SegmentDurationLimits.MinSegmentDurationSeconds / 60} and {SegmentDurationLimits.MaxSegmentDurationSeconds / 60} minutes.");
         }
 
+        if (request.PersonDetectionModel is { } selection && !PersonDetectionModel.IsSupported(selection))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request.PersonDetectionModel), "Choose YOLO26n or PP-PicoDet.");
+        }
+
         var row = await db.AppSettings.OrderBy(s => s.Id).FirstAsync(cancellationToken);
         row.GeneralRetentionDays = request.GeneralRetentionDays;
         row.DetectionRetentionDays = request.DetectionRetentionDays;
@@ -57,6 +66,11 @@ public sealed class SettingsService(AppDbContext db, IOptions<StorageOptions> st
         row.SampleFps = InferenceLimits.ClampSampleFps(request.SampleFps);
         row.ConfidenceThreshold = InferenceLimits.ClampConfidence(request.ConfidenceThreshold);
         row.SegmentDurationSeconds = request.SegmentDurationSeconds;
+        if (request.PersonDetectionModel is { } model)
+        {
+            row.PersonDetectionModel = model;
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         return ToResponse(row);
     }
@@ -87,14 +101,23 @@ public sealed class SettingsService(AppDbContext db, IOptions<StorageOptions> st
             AppVersion);
     }
 
-    private SettingsResponse ToResponse(AppSettings row) => new(
-        row.GeneralRetentionDays,
-        row.DetectionRetentionDays,
-        row.MaxStorageBytes,
-        row.InferenceEnabled,
-        row.SampleFps,
-        row.ConfidenceThreshold,
-        SegmentDurationLimits.ClampSegmentDuration(row.SegmentDurationSeconds),
-        Path.GetFullPath(storage.Value.RecordingsDirectory),
-        AppVersion);
+    private SettingsResponse ToResponse(AppSettings row)
+    {
+        var selection = row.PersonDetectionModel ?? PersonDetectionModel.Yolo26n;
+        var (loading, error) = detector.GetStatus(selection);
+        return new SettingsResponse(
+            row.GeneralRetentionDays,
+            row.DetectionRetentionDays,
+            row.MaxStorageBytes,
+            row.InferenceEnabled,
+            row.SampleFps,
+            row.ConfidenceThreshold,
+            SegmentDurationLimits.ClampSegmentDuration(row.SegmentDurationSeconds),
+            Path.GetFullPath(storage.Value.RecordingsDirectory),
+            AppVersion,
+            selection,
+            detector.HasOverride,
+            loading,
+            error);
+    }
 }
