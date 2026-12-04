@@ -2,6 +2,13 @@
 
 Release notes for tagged images (`bolorundurowb/nidus-vision`). The publish workflow pushes a tag and `latest` only after the build and tests pass. Dates are the tag date.
 
+## v2.0.1 (2026-12-04)
+
+- A first-run walkthrough guides you through adding your first RTSP camera and opening its live feed in Monitor.
+- YOLO26n replaces YOLOv8n as the default person detector. Choose YOLO26n or the lighter PP-PicoDet under **Settings → Person detection**. The Docker image bundles both models.
+- If the selected person detector fails to load, Settings shows the error and recording continues.
+- Updated the client’s `ws` dependency to 7.5.14.
+
 ## v2.0.0 (2026-11-22)
 
 - Cameras can override the default retention period for general footage. Detection-tagged footage still follows the global detection retention period.
