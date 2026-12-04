@@ -96,6 +96,14 @@ Keep the data backup private. It contains the database, camera settings, recordi
 
 ## Optional setup
 
+### Person detection models
+
+Choose **YOLO26n** or **PP-PicoDet** under **Settings → Person detection**. YOLO26n is the default. The selection is saved and applies on the next ingest supervisor pass. Both models are bundled in the Docker image. A model load failure appears in Settings and recording continues.
+
+PP-PicoDet processes a 320×320 input and can reduce CPU load. YOLO26n processes a 640×640 input, which retains more detail for small or distant people. On an Intel Core Ultra 7 265K using the ONNX Runtime CPU provider, the median over 21 warm runs was about 23 ms per frame for YOLO26n and 11 ms for PP-PicoDet, including preprocessing and decoding. Both detected the same three people at the default confidence threshold on the sample image. Performance and detection quality vary with the camera view and hardware. [Benchmark image](https://ultralytics.com/images/bus.jpg)
+
+For a custom YOLOv8-compatible model, mount the ONNX file and set `NIDUS_PERSON_MODEL` to its path before starting the server. The override takes precedence over the saved selection. Removing it and restarting restores the saved choice. The model must take RGB float input at 640×640 and return YOLOv8-style detections with `person` at class 0. [Model notice](src/NidusVision.Web/models/NOTICE.md)
+
 ### Intel GPU for person detection
 
 On a Linux host with an Intel GPU, add the following under the Compose service. Replace the example group IDs with those reported by `getent group video render` on your host.
@@ -128,6 +136,4 @@ The source Compose file includes Intel GPU settings. Remove `devices` and `group
 
 ## License
 
-Nidus Vision's source code is available under the [MIT License](LICENSE). The bundled Ultralytics YOLOv8n person-detection model is separately licensed under [AGPL-3.0](src/NidusVision.Web/models/LICENSE-AGPL-3.0.txt).
-
-To use a different YOLOv8-compatible model, mount it in the container and point `NIDUS_PERSON_MODEL` at that path. See the [model notice](src/NidusVision.Web/models/NOTICE.md) and [third-party notices](THIRD-PARTY-NOTICES.md) for attribution and license details.
+Nidus Vision's source code is available under the MIT License. Ultralytics YOLO26n is distributed under AGPL-3.0 and PaddleDetection PP-PicoDet under Apache-2.0. [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)

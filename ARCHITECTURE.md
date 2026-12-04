@@ -89,8 +89,9 @@ Camera RTSP URLs must be reachable from the process (container). Use a LAN IP, n
 
 `DetectionHostedService` drains the frame broker on a short timer so a slow model cannot stall capture.
 
-- Model file: `models/person.onnx`, or `NIDUS_PERSON_MODEL`. The bundled file is Ultralytics YOLOv8n-person under **AGPL-3.0**, not MIT. Its notice and licence text sit next to it (`models/NOTICE.md`, `models/LICENSE-AGPL-3.0.txt`), and the `models/**` content glob publishes all three together. Keep them together if you move or replace the model; see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-- Decode: YOLO-style boxes, letterbox inverse, confidence threshold from settings.
+- SQLite stores the model selection. The ingest supervisor applies it on its next pass. YOLO26n is the default, PP-PicoDet is the alternative, and `NIDUS_PERSON_MODEL` takes precedence with the existing YOLOv8 decoder. The model files and licence texts publish together under `models/`. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+- YOLO26n decodes end-to-end COCO detections and reverses letterboxing. PP-PicoDet crops the shared ingest padding, resizes and normalizes the image for its 320×320 input, and reads its postprocessed boxes in source-image coordinates. Both filter for the person class and apply the configured confidence threshold.
+- PP-PicoDet uses the CPU with the Windows DirectML profile because DirectML can return empty results for its postprocessing graph.
 - `DetectionPresenceTracker` opens/closes `DetectionInterval` rows instead of writing one row per frame.
 - `FrameMotionGate` skips a frame when the content rectangle is unchanged since the last model run. A skip is not a miss, and `EndUtc` advances only when the model runs and still sees someone. The quiet-frame gap is at least 2 seconds while an interval is open and at least 10 seconds when it is not, and only when that camera is drained on time. Closing takes three empty model runs, about four seconds after the person leaves when the loop keeps up, so a following visitor inside that window shares one interval and one `HasHuman` span. A burned-in clock or night noise keeps the model on every sample.
 - Segments can be marked `HasHuman` when intervals overlap them.

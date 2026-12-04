@@ -27,7 +27,7 @@ public sealed class CameraIngestHostedService(
     ReconnectBackoff backoff,
     CameraStatusTracker statuses,
     DetectionFrameBroker frames,
-    IHumanDetector detector,
+    PersonDetectorSelection detector,
     ILogger<CameraIngestHostedService> logger) : BackgroundService
 {
     private readonly ConcurrentDictionary<Guid, CameraRun> _runners = new();
@@ -98,6 +98,7 @@ public sealed class CameraIngestHostedService(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var cameras = await db.Cameras.AsNoTracking().ToListAsync(stoppingToken);
         var settings = await db.AppSettings.AsNoTracking().OrderBy(s => s.Id).FirstAsync(stoppingToken);
+        detector.Apply(settings.PersonDetectionModel ?? PersonDetectionModel.Yolo26n);
         var emitFrames = settings.InferenceEnabled && detector.IsAvailable;
         var segmentDuration = SegmentDurationLimits.ClampSegmentDuration(settings.SegmentDurationSeconds);
         var recording = cameras.Where(camera => camera.Enabled && camera.RecordingEnabled).ToDictionary(camera => camera.Id);

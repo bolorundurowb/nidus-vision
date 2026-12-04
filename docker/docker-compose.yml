@@ -24,9 +24,9 @@ services:
       Storage__DataDirectory: /app/data
       Storage__RecordingsDirectory: /var/nidus/recordings
       Storage__EventsDirectory: /var/nidus/events
-      # Optional override. The image already includes /app/models/person.onnx
-      # (Ultralytics YOLOv8n, AGPL-3.0; see THIRD-PARTY-NOTICES.md).
-      # Set this only when the file exists; a missing path turns detection off.
+      # The image includes YOLO26n and PP-PicoDet. Choose one in Settings.
+      # This optional YOLOv8-compatible override takes precedence over Settings.
+      # A missing override file disables person detection and shows an error in Settings.
       # NIDUS_PERSON_MODEL: /models/custom-person.onnx
       # Behind a TLS reverse proxy on the host, trust its X-Forwarded-* headers so the login
       # throttle sees real client IPs and the auth cookie is marked Secure. See README "Network".

@@ -2,18 +2,14 @@
 
 Nidus Vision's own source code is released under the [MIT License](LICENSE). The repository and the Docker image also contain third-party components under their own licences, listed below.
 
-## Person detection model (AGPL-3.0)
+## Person detection models
 
 | Component | Location | Licence |
 |---|---|---|
-| Ultralytics YOLOv8n-person (`person.onnx`) | `src/NidusVision.Web/models/person.onnx` in the repo; `/app/models/person.onnx` in the image | [GNU AGPL-3.0](src/NidusVision.Web/models/LICENSE-AGPL-3.0.txt) |
+| Ultralytics YOLO26n (`yolo26n.onnx`) | `src/NidusVision.Web/models/` in the repo and `/app/models/` in the image | [GNU AGPL-3.0](src/NidusVision.Web/models/LICENSE-AGPL-3.0.txt) |
+| PaddleDetection PP-PicoDet-S (`picodet-s-320.onnx`) | `src/NidusVision.Web/models/` in the repo and `/app/models/` in the image | [Apache-2.0](src/NidusVision.Web/models/LICENSE-Apache-2.0.txt) |
 
-The model is © Ultralytics and licensed under the GNU Affero General Public License v3.0. It is **not** covered by the MIT licence. Model details, the licence text, and source links are in [`src/NidusVision.Web/models/NOTICE.md`](src/NidusVision.Web/models/NOTICE.md). In the image they are copied next to the model, as `/app/models/NOTICE.md` and `/app/models/LICENSE-AGPL-3.0.txt`.
-
-- Upstream source: <https://github.com/ultralytics/ultralytics>
-- Upstream licence: <https://ultralytics.com/license>
-
-Nidus Vision ships the model file unmodified and runs it through ONNX Runtime. If you redistribute the image or the model, or offer it to others over a network, check that you meet the AGPL-3.0 terms. Ultralytics also offers an Enterprise licence for uses that cannot meet them. To run without this model, set `NIDUS_PERSON_MODEL` to a different model, or to a missing path to turn detection off.
+The model notices, source checkpoints, export formats, and redistribution terms are described in [the bundled model notice](src/NidusVision.Web/models/NOTICE.md). The image copies the notice and both licence texts next to the models.
 
 ## Other components in the Docker image
 

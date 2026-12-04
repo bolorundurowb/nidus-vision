@@ -10,35 +10,38 @@ public sealed class HumanDetector : IHumanDetector, IDisposable
     public const float NmsIouThreshold = 0.45f;
 
     private readonly InferenceSession? _session;
-    private readonly string? _inputName;
+    private readonly string _inputName = "";
+    private readonly string _outputName = "";
+    private readonly string _modelFormat;
     private readonly Lock _run = new();
     private readonly ILogger<HumanDetector> _logger;
 
-    public HumanDetector(ILogger<HumanDetector> logger, string? contentRoot = null)
+    public HumanDetector(ILogger<HumanDetector> logger, string? contentRoot = null, string selection = PersonDetectionModel.Yolo26n)
     {
         _logger = logger;
-        var model = PersonModelPath.Resolve(contentRoot);
-        if (model is null)
-        {
-            logger.LogInformation(
-                "Person model not found (set {Env} or place {File} under models/); person detection stays off.",
-                PersonModelPath.EnvironmentVariable,
-                PersonModelPath.FileName);
-            return;
-        }
-
-        var renderPresent = OnnxExecutionProviders.LinuxRenderDevicePresent();
-        if (OnnxExecutionProviders.Preferred.Contains(OnnxExecutionProviders.OpenVinoGpu) && !renderPresent)
-        {
-            logger.LogInformation(
-                "Intel GPU device node {Device} is not present; skipping OpenVINO GPU and using CPU.",
-                OnnxExecutionProviders.LinuxRenderDevicePath);
-        }
-
-        var attempts = OnnxExecutionPlanner.Plan(OnnxExecutionProviders.Preferred, renderPresent);
+        var customPath = PersonModelPath.CustomPath;
+        _modelFormat = customPath is null ? selection : "custom";
+        var asset = customPath is null ? PersonModelPath.FileName(selection) : PersonModelPath.EnvironmentVariable;
         try
         {
-            _session = OnnxExecutionPlanner.Execute(
+            var model = customPath is null ? PersonModelPath.Resolve(contentRoot, asset) : Path.GetFullPath(customPath);
+            if (model is null || !File.Exists(model))
+            {
+                LoadError = $"Could not load {asset}. The model file is missing.";
+                logger.LogWarning("{Error}", LoadError);
+                return;
+            }
+
+            var preferred = OnnxExecutionProviders.Preferred;
+            if (_modelFormat == PersonDetectionModel.PicoDet
+                && OnnxExecutionProviders.ActiveProfileName == OnnxExecutionProviders.DirectMlProfile)
+            {
+                // DirectML can return empty post-NMS results for this graph on frames with people.
+                preferred = [OnnxExecutionProviders.Cpu];
+            }
+
+            var attempts = OnnxExecutionPlanner.Plan(preferred, OnnxExecutionProviders.LinuxRenderDevicePresent());
+            var loaded = OnnxExecutionPlanner.Execute(
                 attempts,
                 attempt => CreateSession(model, attempt),
                 (attempt, ex) => logger.LogWarning(
@@ -47,27 +50,20 @@ public sealed class HumanDetector : IHumanDetector, IDisposable
                     string.Join(" -> ", attempt.Providers),
                     OnnxExecutionProviders.ActiveProfileName));
 
-            if (_session is null)
+            if (loaded is null)
             {
-                logger.LogWarning("Failed to initialize ONNX Runtime; falling back to no-op detector.");
-                return;
+                throw new InvalidOperationException("All configured ONNX Runtime providers failed.");
             }
 
-            _inputName = _session.InputMetadata.Keys.First();
-            var input = _session.InputMetadata[_inputName];
-            var outputName = _session.OutputMetadata.Keys.First();
-            var output = _session.OutputMetadata[outputName];
-            logger.LogInformation(
-                "Loaded ONNX person detector from {Path} ({Input} {InputShape} -> {Output} {OutputShape}).",
-                model,
-                _inputName,
-                FormatShape(input.Dimensions),
-                outputName,
-                FormatShape(output.Dimensions));
+            _session = loaded.Session;
+            _inputName = loaded.InputName;
+            _outputName = loaded.OutputName;
+            ExecutionProvider = loaded.Provider;
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to initialize ONNX Runtime; falling back to no-op detector.");
+            LoadError = $"Could not load {asset}. See the server log for details.";
+            logger.LogWarning(ex, "{Error}", LoadError);
             _session?.Dispose();
             _session = null;
             ExecutionProvider = null;
@@ -75,88 +71,138 @@ public sealed class HumanDetector : IHumanDetector, IDisposable
     }
 
     public bool IsAvailable => _session is not null;
-
+    public string? LoadError { get; }
     public string? ExecutionProvider { get; private set; }
 
     public IReadOnlyList<BoundingBox> Detect(
-        ReadOnlySpan<byte> rgb24,
-        int width,
-        int height,
-        int sourceWidth,
-        int sourceHeight,
-        float threshold)
+        ReadOnlySpan<byte> rgb24, int width, int height, int sourceWidth, int sourceHeight, float threshold)
     {
-        if (_session is null || rgb24.IsEmpty || width <= 0 || height <= 0 || sourceWidth <= 0 || sourceHeight <= 0)
+        if (_session is null || width <= 0 || height <= 0 || sourceWidth <= 0 || sourceHeight <= 0
+            || rgb24.Length != (long)width * height * 3)
         {
             return [];
         }
 
-        var session = _session;
-
         var transform = LetterboxTransform.For(sourceWidth, sourceHeight);
-        byte[] letterboxed;
-        if (width == transform.InputSize && height == transform.InputSize)
-        {
-            letterboxed = rgb24.ToArray();
-        }
-        else if (width == sourceWidth && height == sourceHeight)
-        {
-            letterboxed = RgbLetterbox.Apply(rgb24, width, height, transform);
-        }
-        else
+        var alreadyLetterboxed = width == transform.InputSize && height == transform.InputSize;
+        if (!alreadyLetterboxed && (width != sourceWidth || height != sourceHeight))
         {
             _logger.LogDebug(
                 "Skipping frame with unexpected size {Width}x{Height} (source {SourceWidth}x{SourceHeight}).",
-                width,
-                height,
-                sourceWidth,
-                sourceHeight);
+                width, height, sourceWidth, sourceHeight);
             return [];
         }
 
-        var packed = RgbLetterbox.PackNchw(letterboxed, transform.InputSize, transform.InputSize);
-        var input = new DenseTensor<float>(packed, [1, 3, transform.InputSize, transform.InputSize]);
-        float[] data;
-        int[] dims;
-        lock (_run)
+        if (_modelFormat == PersonDetectionModel.PicoDet)
         {
-            using var results = session.Run([NamedOnnxValue.CreateFromTensor(_inputName, input)]);
-            var output = results[0].AsTensor<float>();
-            data = output.ToArray();
-            dims = output.Dimensions.ToArray();
+            var pixels = PicoDetInput.Pack(rgb24, width, height, transform);
+            var (rows, _) = Run(CreatePicoDetInputs(_inputName, pixels, sourceWidth, sourceHeight));
+            return PersonBoxDecoder.DecodePicoDet(rows, threshold, sourceWidth, sourceHeight);
+        }
+
+        var letterboxed = alreadyLetterboxed ? rgb24 : RgbLetterbox.Apply(rgb24, width, height, transform);
+        var packed = RgbLetterbox.PackNchw(letterboxed, transform.InputSize, transform.InputSize);
+        var (data, dims) = Run([CreateImageInput(_inputName, packed, transform.InputSize)]);
+        if (_modelFormat == PersonDetectionModel.Yolo26n)
+        {
+            return PersonBoxDecoder.DecodeYolo26(data, threshold, transform);
         }
 
         var decoded = YoloV8Decoder.Decode(data, dims, threshold, transform);
         return NonMaxSuppression.Filter(decoded, NmsIouThreshold);
     }
 
+    private (float[] Data, int[] Shape) Run(NamedOnnxValue[] inputs)
+    {
+        lock (_run)
+        {
+            using var results = _session!.Run(inputs, [_outputName]);
+            var output = results.Single().AsTensor<float>();
+            return (output.ToArray(), output.Dimensions.ToArray());
+        }
+    }
+
     public void Dispose() => _session?.Dispose();
 
-    private InferenceSession CreateSession(string model, OnnxSessionAttempt attempt)
+    private void ValidateModel(InferenceSession session, NodeMetadata input, NodeMetadata output)
     {
-        var options = new SessionOptions();
+        var size = _modelFormat == PersonDetectionModel.PicoDet ? PicoDetInput.Size : LetterboxTransform.DefaultInputSize;
+        var shape = input.Dimensions;
+        if (input.ElementType != typeof(float) || output.ElementType != typeof(float)
+            || shape.Length != 4 || (shape[0] > 0 && shape[0] != 1) || (shape[1] > 0 && shape[1] != 3)
+            || shape.Skip(2).Any(d => d > 0 && d != size))
+        {
+            throw new InvalidOperationException($"Expected a float RGB input at {size}×{size} and float detections.");
+        }
+
+        var outputShape = output.Dimensions;
+        var valid = _modelFormat switch
+        {
+            PersonDetectionModel.Yolo26n => outputShape is [1, 300, 6],
+            PersonDetectionModel.PicoDet => outputShape is [_, 6] && session.InputMetadata.Count == 2
+                && session.InputMetadata.TryGetValue("scale_factor", out var scale) && scale.ElementType == typeof(float)
+                && scale.Dimensions is [1, 2],
+            _ => YoloV8Decoder.Describe(outputShape).Channels is < 0 or >= 5
+        };
+        if (!valid)
+        {
+            throw new InvalidOperationException($"Unexpected {_modelFormat} model output {FormatShape(outputShape)}.");
+        }
+    }
+
+    private LoadedSession CreateSession(string model, OnnxSessionAttempt attempt)
+    {
+        using var options = new SessionOptions();
+        foreach (var provider in attempt.Providers)
+        {
+            OnnxExecutionProviders.Append(options, provider);
+        }
+
+        var session = new InferenceSession(model, options);
         try
         {
-            foreach (var provider in attempt.Providers)
-            {
-                OnnxExecutionProviders.Append(options, provider);
-            }
+            var picoDet = _modelFormat == PersonDetectionModel.PicoDet;
+            var inputName = picoDet ? "image" : session.InputMetadata.Keys.Single();
+            var outputName = picoDet ? "multiclass_nms3_0.tmp_0" : session.OutputMetadata.Keys.First();
+            var input = session.InputMetadata[inputName];
+            var output = session.OutputMetadata[outputName];
+            ValidateModel(session, input, output);
 
-            var session = new InferenceSession(model, options);
-            ExecutionProvider = attempt.Providers[0];
-            _logger.LogInformation(
-                "Selected ONNX execution provider {Provider} (profile {Profile}, chain {Chain}).",
-                ExecutionProvider,
-                OnnxExecutionProviders.ActiveProfileName,
-                string.Join(" -> ", attempt.Providers));
-            return session;
+            // Some providers can load a graph but fail when they run its dynamic operators.
+            var size = picoDet ? PicoDetInput.Size : LetterboxTransform.DefaultInputSize;
+            var inputs = picoDet
+                ? CreatePicoDetInputs(inputName, PicoDetInput.Pack([0, 0, 0], 1, 1, LetterboxTransform.For(1, 1)), size, size)
+                : [CreateImageInput(inputName, new float[3 * size * size], size)];
+            using (session.Run(inputs, [outputName]))
+            {
+                _logger.LogInformation(
+                    "Loaded ONNX person detector {Path} ({InputShape} -> {OutputShape}) with {Provider} (chain {Chain}).",
+                    model, FormatShape(input.Dimensions), FormatShape(output.Dimensions),
+                    attempt.Providers[0], string.Join(" -> ", attempt.Providers));
+            }
+            return new LoadedSession(session, inputName, outputName, attempt.Providers[0]);
         }
         catch
         {
-            options.Dispose();
+            session.Dispose();
             throw;
         }
     }
+
+    private static NamedOnnxValue CreateImageInput(string name, float[] pixels, int size) =>
+        NamedOnnxValue.CreateFromTensor(name, new DenseTensor<float>(pixels, [1, 3, size, size]));
+
+    private static NamedOnnxValue[] CreatePicoDetInputs(string name, float[] pixels, int sourceWidth, int sourceHeight)
+    {
+        var size = PicoDetInput.Size;
+        var scale = new[] { size / (float)sourceHeight, size / (float)sourceWidth };
+        return [
+            CreateImageInput(name, pixels, size),
+            NamedOnnxValue.CreateFromTensor("scale_factor", new DenseTensor<float>(scale, [1, 2]))
+        ];
+    }
+
+    private sealed record LoadedSession(InferenceSession Session, string InputName, string OutputName, string Provider);
 
     private static string FormatShape(int[] dims) =>
         "[" + string.Join(',', dims.Select(d => d <= 0 ? "dyn" : d.ToString())) + "]";

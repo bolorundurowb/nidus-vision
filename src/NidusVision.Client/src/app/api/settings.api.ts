@@ -2,6 +2,8 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 
+export type PersonDetectionModel = 'yolo26n' | 'picodet';
+
 export interface SettingsDto {
   generalRetentionDays: number;
   detectionRetentionDays: number;
@@ -10,11 +12,15 @@ export interface SettingsDto {
   sampleFps: number;
   confidenceThreshold: number;
   segmentDurationSeconds: number;
+  personDetectionModel: PersonDetectionModel;
 }
 
 export interface SettingsReadDto extends SettingsDto {
   recordingsDirectory: string;
   version: string;
+  customPersonModel: boolean;
+  personModelLoading: boolean;
+  personModelError: string | null;
 }
 
 export interface MetricsDto {
@@ -31,6 +37,6 @@ export interface MetricsDto {
 export class SettingsApi {
   private readonly http = inject(HttpClient);
   get() { return firstValueFrom(this.http.get<SettingsReadDto>('/api/settings')); }
-  save(body: SettingsDto) { return firstValueFrom(this.http.put<SettingsDto>('/api/settings', body)); }
+  save(body: SettingsDto) { return firstValueFrom(this.http.put<SettingsReadDto>('/api/settings', body)); }
   metrics() { return firstValueFrom(this.http.get<MetricsDto>('/api/system/metrics')); }
 }
